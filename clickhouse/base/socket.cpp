@@ -3,7 +3,9 @@
 #include "../client.h"
 #include "../exceptions.h"
 
+#include <algorithm>
 #include <assert.h>
+#include <chrono>
 #include <stdexcept>
 #include <system_error>
 #include <unordered_set>
@@ -222,7 +224,13 @@ SOCKET SocketConnect(const NetworkAddress& addr, const SocketTimeoutParams& time
                 fd.fd = *s;
                 fd.events = POLLOUT;
                 fd.revents = 0;
-                ssize_t rval = Poll(&fd, 1, static_cast<int>(timeout_params.connect_timeout.count()));
+                const auto deadline = std::chrono::steady_clock::now() + timeout_params.connect_timeout;
+                auto timeout        = timeout_params.connect_timeout;
+                ssize_t rval;
+                while ((rval = Poll(&fd, 1, static_cast<int>(timeout.count()))) == -1 && getSocketErrorCode() == EINTR) {
+                    timeout = std::max(std::chrono::ceil<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()),
+                                       std::chrono::milliseconds::zero());
+                }
 
                 if (rval == -1) {
                     throw std::system_error(getSocketErrorCode(), getErrorCategory(), "fail to connect");
